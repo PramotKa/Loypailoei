@@ -13,6 +13,7 @@ export default function App() {
   const [lanterns, setLanterns] = useState([]);
   const [makerOpen, setMakerOpen] = useState(false);
   const [mineLanternId, setMineLanternId] = useState(null);
+  const [connError, setConnError] = useState(''); // ข้อความเมื่อดึงข้อมูลจากเซิร์ฟเวอร์ไม่ได้
   const [builderOpen, setBuilderOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [paused, setPaused] = useState(false);
@@ -47,8 +48,9 @@ export default function App() {
     let alive = true;
     const keep = (d) => d.filter(k => !deleted.current.has(k.id));
     const load = () => {
-      listKrathongs().then(d => alive && setItems(keep(d))).catch(() => {});
-      listLanterns().then(d => alive && setLanterns(keep(d))).catch(() => {});
+      Promise.all([listKrathongs(), listLanterns()])
+        .then(([k, l]) => { if (!alive) return; setItems(keep(k)); setLanterns(keep(l)); setConnError(''); })
+        .catch(err => { if (alive) setConnError(err.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'); });
     };
     load();
     const t = setInterval(load, 15000);
@@ -112,6 +114,11 @@ export default function App() {
         </div>
       </main>
 
+      {connError && (
+        <div className="conn-error" role="alert">
+          <strong>โหลดกระทงไม่สำเร็จ</strong> {connError} — ระบบจะลองใหม่ทุก 15 วินาที
+        </div>
+      )}
       <footer className="dock">
         <span className="dock__count"><strong>{items.length}</strong> กระทง · <strong>{lanterns.length}</strong> โคม</span>
         <span className="dock__actions">

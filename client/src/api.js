@@ -1,4 +1,5 @@
-// เรียก API ของ Node.js ก่อน ถ้าไม่มีเซิร์ฟเวอร์ (เช่นเปิดเป็นไฟล์เดียว) จะใช้ข้อมูลในเบราว์เซอร์แทน
+// เว็บจริง (npm run build / Vercel): ใช้ข้อมูลจากเซิร์ฟเวอร์เท่านั้น ถ้าเชื่อมต่อไม่ได้จะแจ้งผู้ใช้ ไม่สลับไปเก็บในเครื่องเงียบ ๆ
+// เดโมไฟล์เดียว (npm run build:single): ไม่มีเซิร์ฟเวอร์ เก็บข้อมูลในเบราว์เซอร์
 const LOCAL_KEY = 'loykrathong:local';
 const MINE_KEY = 'loykrathong:mine';   // { [id]: deleteToken } ของกระทงที่ลอยจากเครื่องนี้
 const ADMIN_KEY = 'loykrathong:admin'; // รหัสผู้ดูแล (เก็บแค่ในแท็บนี้)
@@ -11,7 +12,8 @@ function writeJson(storage, key, value) {
 }
 const readMine = () => readJson(localStorage, MINE_KEY, {});
 export const isMine = (id) => Boolean(readMine()[id]);
-export const mineCount = () => Object.keys(readMine()).length;
+// นับเฉพาะใบที่อยู่บนเซิร์ฟเวอร์ (ไม่นับของเก่าที่ค้างอยู่ในเครื่องตอนเชื่อมต่อไม่ได้)
+export const mineCount = () => Object.values(readMine()).filter(t => mode === 'local' || t !== 'local').length;
 function remember(id, token) {
   const mine = readMine();
   mine[id] = token;
@@ -28,7 +30,6 @@ export function setAdminKey(key) {
   try { key ? sessionStorage.setItem(ADMIN_KEY, key) : sessionStorage.removeItem(ADMIN_KEY); } catch { /* ignore */ }
 }
 
-/** ตัวอย่างกระทง */
 const SAMPLE = [
   ['แม่', 'ขอให้ลูก ๆ ทุกคนสุขภาพแข็งแรง', 'banana', 'leaf', 'marigold'],
   ['ต้นข้าว', 'ขอให้สอบติดคณะที่ฝันไว้', 'bread', 'lotus', 'jasmine'],
@@ -41,7 +42,6 @@ const SAMPLE = [
   createdAt: new Date(Date.now() - (i + 1) * 600000).toISOString()
 }));
 
-/** ตัวอย่างโคมลอย */
 const SAMPLE_LANTERNS = [
   ['น้องฝน', 'ขอให้ปีหน้าดีกว่าปีนี้', 'orange'],
   ['ครอบครัวสุขใจ', 'ขอให้ทุกคนในบ้านปลอดภัย', 'gold'],
@@ -55,7 +55,8 @@ const SAMPLE_LANTERNS = [
 
 const isLantern = (k) => k.kind === 'lantern';
 
-export let mode = 'server';
+// 'single' = โหมด build ของเดโมไฟล์เดียว (ดู vite.config.js)
+export const mode = import.meta.env.MODE === 'single' ? 'local' : 'server';
 
 function readLocal() {
   try {
@@ -70,39 +71,40 @@ function writeLocal(list) {
 async function fetchJson(url, options) {
   const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options });
   const type = res.headers.get('content-type') || '';
-  if (!type.includes('application/json')) throw Object.assign(new Error('no-api'), { offline: true });
+  if (!type.includes('application/json')) {
+    throw Object.assign(new Error(`เซิร์ฟเวอร์ขัดข้อง (${res.status}) ลองใหม่อีกครั้ง`), { offline: true, status: res.status });
+  }
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'ลอยกระทงไม่สำเร็จ ลองอีกครั้ง');
+  if (!res.ok) throw Object.assign(new Error(data.error || 'ทำรายการไม่สำเร็จ ลองอีกครั้ง'), { status: res.status });
   return data;
 }
 
-export async function listKrathongs() {
-  if (mode === 'server') {
-    try { return await fetchJson('/api/krathongs?limit=80'); }
-    catch { mode = 'local'; }
+/** เรียกเซิร์ฟเวอร์ แปลงปัญหาเน็ตหลุดเป็นข้อความที่ผู้ใช้อ่านเข้าใจ */
+async function call(url, options) {
+  try {
+    return await fetchJson(url, options);
+  } catch (err) {
+    if (err instanceof TypeError) throw Object.assign(new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง'), { offline: true });
+    throw err;
   }
+}
+
+export async function listKrathongs() {
+  if (mode === 'server') return call('/api/krathongs?limit=80');
   return [...readLocal().filter(k => !isLantern(k)), ...SAMPLE];
 }
 
 /** โคมลอยล่าสุด */
 export async function listLanterns() {
-  if (mode === 'server') {
-    try { return await fetchJson('/api/krathongs?kind=lantern&limit=40'); }
-    catch { mode = 'local'; }
-  }
+  if (mode === 'server') return call('/api/krathongs?kind=lantern&limit=40');
   return [...readLocal().filter(isLantern), ...SAMPLE_LANTERNS];
 }
 
 export async function createKrathong(data) {
   if (mode === 'server') {
-    try {
-      const { deleteToken, ...k } = await fetchJson('/api/krathongs', { method: 'POST', body: JSON.stringify(data) });
-      if (deleteToken) remember(k.id, deleteToken);
-      return k;
-    } catch (err) {
-      if (!err.offline && !(err instanceof TypeError)) throw err;
-      mode = 'local';
-    }
+    const { deleteToken, ...k } = await call('/api/krathongs', { method: 'POST', body: JSON.stringify(data) });
+    if (deleteToken) remember(k.id, deleteToken);
+    return k;
   }
   const k = {
     ...data,
@@ -121,16 +123,13 @@ export async function listMine() {
   const ids = Object.keys(readMine());
   if (!ids.length) return [];
   if (mode === 'server') {
-    try {
-      const found = await fetchJson(`/api/krathongs?ids=${ids.slice(-50).map(encodeURIComponent).join(',')}`);
-      // ใบที่เซิร์ฟเวอร์ไม่มีแล้ว (เช่นผู้ดูแลลบไป) เอาออกจากรายการของเครื่องนี้
-      const have = new Set(found.map(k => k.id));
-      ids.slice(-50).forEach(id => { if (!have.has(id)) forget(id); });
-      return found;
-    } catch (err) {
-      if (!err.offline && !(err instanceof TypeError)) throw err;
-      mode = 'local';
-    }
+    const serverIds = ids.filter(id => readMine()[id] !== 'local').slice(-50);
+    if (!serverIds.length) return [];
+    const found = await call(`/api/krathongs?ids=${serverIds.map(encodeURIComponent).join(',')}`);
+    // ใบที่เซิร์ฟเวอร์ไม่มีแล้ว (เช่นผู้ดูแลลบไป) เอาออกจากรายการของเครื่องนี้
+    const have = new Set(found.map(k => k.id));
+    serverIds.forEach(id => { if (!have.has(id)) forget(id); });
+    return found;
   }
   const set = new Set(ids);
   return readLocal().filter(k => set.has(k.id));
@@ -149,10 +148,9 @@ export async function deleteKrathong(id) {
   const admin = getAdminKey();
   if (admin) headers.Authorization = `Bearer ${admin}`;
   try {
-    await fetchJson(`/api/krathongs?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers });
+    await call(`/api/krathongs?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers });
   } catch (err) {
-    if (err.offline) throw new Error('ลบไม่สำเร็จ ลองอีกครั้ง');
-    if (!/ลอยหายไปแล้ว/.test(err.message)) throw err; // ถูกลบไปก่อนแล้วก็ถือว่าสำเร็จ
+    if (err.status !== 404) throw err; // ถูกลบไปก่อนแล้วก็ถือว่าสำเร็จ
   }
   forget(id);
 }

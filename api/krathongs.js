@@ -17,6 +17,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
+      const limit = Math.min(Math.max(Number(req.query?.limit) || 80, 1), 200);
       const kind = req.query?.kind === 'lantern' ? 'lantern' : 'krathong';
       res.setHeader('Cache-Control', 'public, s-maxage=3, stale-while-revalidate=10');
       return res.status(200).json(await store.list(limit, kind));
