@@ -8,6 +8,7 @@ import LanternMaker from './components/LanternMaker.jsx';
 import { listKrathongs, listLanterns, createKrathong, deleteKrathong, isMine, mineCount, getAdminKey, setAdminKey } from './api.js';
 import { StyleContext, useStyleState } from './pixel.jsx';
 
+
 export default function App() {
   const [items, setItems] = useState([]);
   const [lanterns, setLanterns] = useState([]);
